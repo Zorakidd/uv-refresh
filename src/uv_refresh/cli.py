@@ -64,7 +64,7 @@ from collections import Counter
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import NamedTuple, NoReturn
+from typing import TYPE_CHECKING, NamedTuple, NoReturn
 
 import tomlkit
 from tomlkit.items import Array, StringType
@@ -76,14 +76,17 @@ try:  # bevorzugt der offizielle PEP-508-Parser
     from packaging.requirements import InvalidRequirement, Requirement
 except ModuleNotFoundError:  # Fallback, damit das Skript auch nackt laeuft
     Requirement = None
-    Marker = None  # ty: ignore[invalid-assignment]
-    InvalidRequirement = InvalidMarker = ValueError  # ty: ignore[invalid-assignment]
+    Marker = None
+    InvalidRequirement = InvalidMarker = ValueError
 
 try:  # --full's requires-python handling; without packaging, plan_full() skips it
     from packaging.specifiers import InvalidSpecifier, SpecifierSet
     from packaging.version import InvalidVersion, Version
 except ModuleNotFoundError:
-    SpecifierSet = None  # ty: ignore[invalid-assignment]
+    SpecifierSet = None
+
+if TYPE_CHECKING:  # for annotations: 'SpecifierSet' itself may be None at runtime
+    from packaging.specifiers import SpecifierSet as Specifiers
 
 _SPEC_RE = re.compile(r"^\s*(?P<name>[A-Za-z0-9][A-Za-z0-9._-]*)\s*(?P<extras>\[[^\]]*\])?")
 _RELEASE_RE = re.compile(r"\d+(?:\.\d+)*")
@@ -497,7 +500,7 @@ def requires_python_floor(version: str) -> str:
     return f">={major_minor}"
 
 
-def _lower_bound(spec: SpecifierSet) -> Version | None:
+def _lower_bound(spec: Specifiers) -> Version | None:
     """The highest version 'spec' puts a floor at -- '>=3.11', '>3.11',
     '~=3.11' and '==3.11.*' all floor at 3.11. None if it has no floor at
     all (empty, or only '<'/'!=' clauses)."""
@@ -509,7 +512,7 @@ def _lower_bound(spec: SpecifierSet) -> Version | None:
     return max(bounds, default=None)
 
 
-def bumped_requires_python(current: SpecifierSet, version: str) -> str | None:
+def bumped_requires_python(current: Specifiers, version: str) -> str | None:
     """--full: the requires-python to write for 'version' -- its major.minor
     floor (see requires_python_floor), but only if that's actually HIGHER
     than the current floor. None means keep requires-python as it is:
