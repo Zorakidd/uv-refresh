@@ -1,16 +1,13 @@
 [project]
 name = "uv-refresh"
 version = "0.1.13"
-description = "Baut die pyproject.toml eines uv-Projekts neu auf, damit alle Dependencies frisch aufgelöst und geupdatet werden"
+description = "Aktualisiert die uv.lock aller uv-Projekte eines Ordners, testet und committet sie"
 readme = "README.md"
 license = "MIT"
 authors = [{ name = "Zora" }]
-keywords = ["uv", "pyproject", "dependencies", "upgrade"]
+keywords = ["uv", "pyproject", "lockfile", "upgrade"]
 requires-python = ">=3.11"
-dependencies = [
-    "packaging>=26.3",
-    "tomlkit>=0.15.1",
-]
+dependencies = []
 
 [project.urls]
 Homepage = "https://github.com/Zorakidd/uv-refresh"

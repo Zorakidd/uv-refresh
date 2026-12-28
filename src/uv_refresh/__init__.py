@@ -1,4 +1,4 @@
-"""uv-refresh: pyproject.toml neu aufbauen und Dependencies frisch aufloesen."""
+"""uv-refresh: update, test and commit the uv.lock of many uv projects."""
 
 from importlib.metadata import PackageNotFoundError, version
 
