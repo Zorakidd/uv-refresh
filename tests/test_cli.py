@@ -127,6 +127,21 @@ def test_older_unpushed_commits_are_not_published(tmp_path, fake):
     assert remote_head(project) == before
 
 
+def test_failed_push_is_reported_until_it_is_pushed(tmp_path, fake, capsys):
+    project = make_project(tmp_path)
+    hook = project / ".git" / "hooks" / "pre-push"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text("#!/bin/sh\nexit 1\n")
+    hook.chmod(0o755)
+    assert cli.main([str(tmp_path)]) == 1
+    out = capsys.readouterr().out
+    assert "demo: failed" in out and "committed, push failed" in out
+    assert git(project, "log", "-1", "--format=%s") == "uv.lock updated"
+    hook.unlink()
+    assert cli.main([str(tmp_path)]) == 0
+    assert "demo: unchanged -- 1 unpushed commit(s)" in capsys.readouterr().out
+
+
 def test_no_push(tmp_path, fake):
     project = make_project(tmp_path)
     before = remote_head(project)

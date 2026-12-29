@@ -31,8 +31,9 @@ A project is any folder with a `uv.lock`, up to two levels below the given one.
    were no other unpushed commits.
 
 If any step fails, or you press Ctrl+C, the old `uv.lock` is put back and the
-report shows the end of the error. The other projects still run. The exit code
-is 1 if any project failed.
+report shows the end of the error. Only a failed push leaves the commit in
+place: push that one yourself, later runs only remind you of it. The other
+projects still run. The exit code is 1 if any project failed.
 
 The tests run your projects' code, and so do freshly released packages they
 pull in: point it only at projects you trust.

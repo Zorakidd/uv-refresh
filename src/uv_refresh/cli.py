@@ -13,7 +13,7 @@ It runs only when you start it. Per project:
      project's own .venv is never touched
   5. commit uv.lock alone; push only to a private GitHub repo that had no
      other unpushed commits
-  6. on any failure (Ctrl+C included) put the old uv.lock back
+  6. on any failure before the commit (Ctrl+C included) put the old uv.lock back
 """
 
 from __future__ import annotations
@@ -246,7 +246,7 @@ def update(project: Path, *, push: bool, timeout: float) -> Result:
         if done.returncode:
             raise Failed(f"uv lock --upgrade:\n{tail(done)}")
         if not git(project, "status", "--porcelain", "--", "uv.lock"):
-            return Result(project, "unchanged")
+            return Result(project, "unchanged", f"{waiting} unpushed commit(s)" if waiting else "")
         changes = [
             line.strip()
             for line in done.stderr.splitlines()
@@ -263,6 +263,7 @@ def update(project: Path, *, push: bool, timeout: float) -> Result:
         if not committed:
             run(["git", "checkout", "--quiet", "--", "uv.lock"], project)
 
+    status = "updated"
     if not push:
         where = "committed, not pushed (--no-push)"
     elif waiting:
@@ -271,8 +272,10 @@ def update(project: Path, *, push: bool, timeout: float) -> Result:
         where = "committed, not pushed (repo is not private)"
     else:
         pushed = run(["git", "push", "--quiet"], project)
-        where = "pushed" if not pushed.returncode else f"committed, push failed: {tail(pushed, 2)}"
-    return Result(project, "updated", f"{checked}; {where}", changes)
+        where = "pushed"
+        if pushed.returncode:
+            status, where = "failed", f"committed, push failed: {tail(pushed, 2)}"
+    return Result(project, status, f"{checked}; {where}", changes)
 
 
 def report(result: Result, root: Path) -> None:
