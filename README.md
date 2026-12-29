@@ -28,7 +28,8 @@ A project is any folder with a `uv.lock`, up to two levels below the given one.
 5. `uv.lock` alone is committed as `uv.lock updated`.
 6. It is pushed only if GitHub says the repo it would be pushed to is
    **private** (asked through the [`gh`](https://cli.github.com) CLI) and there
-   were no other unpushed commits.
+   were no other unpushed commits. A remote that uses an SSH host alias can't be
+   checked and is not pushed to.
 
 If any step fails, or you press Ctrl+C, the old `uv.lock` is put back and the
 report shows the end of the error. Only a failed push leaves the commit in
