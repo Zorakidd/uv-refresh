@@ -120,7 +120,8 @@ def find_projects(root: Path) -> list[Path]:
     found: list[Path] = []
 
     def visit(folder: Path, depth: int) -> None:
-        if (folder / "uv.lock").is_file():
+        # not Path.is_file: before Python 3.14 it raises if the folder is off limits
+        if os.path.isfile(folder / "uv.lock"):
             found.append(folder)
         if depth == _SEARCH_DEPTH:
             return

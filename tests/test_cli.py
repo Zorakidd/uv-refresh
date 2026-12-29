@@ -1,5 +1,7 @@
 """Real git in temp folders; 'uv' and 'gh' are faked."""
 
+import errno
+import os
 import subprocess
 import sys
 import time
@@ -287,6 +289,22 @@ def test_find_projects_skips_hidden_and_too_deep(tmp_path):
         (tmp_path / name).mkdir(parents=True, exist_ok=True)
         (tmp_path / name / "uv.lock").touch()
     assert cli.find_projects(tmp_path) == [tmp_path / "a", tmp_path / "a" / "b"]
+
+
+def test_find_projects_passes_over_a_locked_folder(tmp_path, monkeypatch):
+    for name in ("a", "locked", "z"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "uv.lock").touch()
+    real_stat = os.stat
+
+    def stat(path, *args, **kwargs):
+        if Path(path).parent.name == "locked":
+            raise PermissionError(errno.EACCES, "Permission denied", str(path))
+        return real_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "stat", stat)
+    found = cli.find_projects(tmp_path)
+    assert tmp_path / "a" in found and tmp_path / "z" in found
 
 
 def test_main_reports_a_failure_and_goes_on(tmp_path, fake, capsys, monkeypatch):
