@@ -19,9 +19,11 @@ It runs only when you start it. Per project:
 from __future__ import annotations
 
 import argparse
+import contextlib
 import io
 import os
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -56,22 +58,47 @@ def run(cmd: list[str], cwd: Path, env: dict[str, str] | None = None, timeout: f
     environment = {**os.environ, "GIT_TERMINAL_PROMPT": "0", **(env or {})}
     # an activated venv would only make uv warn about it
     environment.pop("VIRTUAL_ENV", None)
-    try:
-        return subprocess.run(
-            cmd,
-            cwd=cwd,
-            env=environment,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            stdin=subprocess.DEVNULL,
-            timeout=timeout,
-        )
-    except subprocess.TimeoutExpired:
-        return subprocess.CompletedProcess(cmd, 124, "", f"timed out after {timeout:.0f}s")
-    except OSError as error:
-        return subprocess.CompletedProcess(cmd, 127, "", str(error))
+    # files, not pipes: a process left behind keeps a pipe open, and reading it would block past the timeout
+    with _output_file() as out, _output_file() as err:
+        try:
+            process = subprocess.Popen(
+                cmd,
+                cwd=cwd,
+                env=environment,
+                stdin=subprocess.DEVNULL,
+                stdout=out,
+                stderr=err,
+                # lets _kill_tree reach everything below uv; git stays on the terminal, where ssh may
+                # have to ask for a passphrase
+                start_new_session=cmd[0] != "git",
+            )
+        except OSError as error:
+            return subprocess.CompletedProcess(cmd, 127, "", str(error))
+        try:
+            process.wait(timeout)
+        except subprocess.TimeoutExpired:
+            _kill_tree(process)
+            return subprocess.CompletedProcess(cmd, 124, "", f"timed out after {timeout:.0f}s")
+        except BaseException:
+            _kill_tree(process)
+            raise
+        out.seek(0)
+        err.seek(0)
+        return subprocess.CompletedProcess(cmd, process.returncode, out.read(), err.read())
+
+
+def _output_file():
+    return tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace")
+
+
+def _kill_tree(process: subprocess.Popen) -> None:
+    with contextlib.suppress(OSError):
+        if sys.platform == "win32":
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], capture_output=True)
+        elif os.getpgid(process.pid) == process.pid:
+            os.killpg(process.pid, signal.SIGKILL)
+    process.kill()
+    process.wait()
 
 
 def git(project: Path, *args: str) -> str:

@@ -1,6 +1,8 @@
 """Real git in temp folders; 'uv' and 'gh' are faked."""
 
 import subprocess
+import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -159,6 +161,51 @@ def test_untracked_lock_is_skipped(tmp_path, fake):
     git(project, "rm", "--quiet", "--cached", "uv.lock")
     git(project, "commit", "--quiet", "-m", "untrack")
     assert update(project).detail == "uv.lock is not tracked by git"
+
+
+# starts a child that writes to a file for 20 seconds
+PARENT = """
+import subprocess, sys, time
+subprocess.Popen([sys.executable, "-c", '''
+import time
+for _ in range(200):
+    with open("beat", "a") as file:
+        file.write("x")
+    time.sleep(0.1)
+'''])
+"""
+
+
+@pytest.mark.parametrize("stop", ["timeout", "interrupt"])
+def test_run_stops_the_whole_process_tree(tmp_path, monkeypatch, stop):
+    real_wait = subprocess.Popen.wait
+
+    def interrupted_wait(self, timeout=None):
+        if timeout is not None:
+            time.sleep(timeout)
+            raise KeyboardInterrupt
+        return real_wait(self)
+
+    cmd = [sys.executable, "-c", PARENT + "time.sleep(20)"]
+    started = time.monotonic()
+    if stop == "timeout":
+        assert cli.run(cmd, tmp_path, timeout=3).returncode == 124
+    else:
+        monkeypatch.setattr(subprocess.Popen, "wait", interrupted_wait)
+        with pytest.raises(KeyboardInterrupt):
+            cli.run(cmd, tmp_path, timeout=3)
+    assert time.monotonic() - started < 12
+    time.sleep(0.5)
+    beats = (tmp_path / "beat").stat().st_size
+    time.sleep(1)
+    assert (tmp_path / "beat").stat().st_size == beats
+
+
+def test_run_does_not_wait_for_a_process_left_behind(tmp_path):
+    started = time.monotonic()
+    done = cli.run([sys.executable, "-c", PARENT + "print('done')"], tmp_path, timeout=15)
+    assert (done.returncode, done.stdout) == (0, "done\n")
+    assert time.monotonic() - started < 12
 
 
 def test_conflicting_extras_are_not_installed_together(tmp_path):
