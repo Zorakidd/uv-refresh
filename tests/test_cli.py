@@ -331,7 +331,9 @@ def test_main_needs_git_and_uv(tmp_path, fake, capsys, monkeypatch, missing):
 
 def test_repo_git_refuses_is_a_failure(tmp_path, fake, capsys, monkeypatch):
     make_project(tmp_path)
-    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)  # may allow every folder
+    # either of them may allow every folder
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
     monkeypatch.setenv("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1")
     assert cli.main([str(tmp_path)]) == 1
     assert "dubious ownership" in capsys.readouterr().out
@@ -349,3 +351,45 @@ def test_dry_run_changes_nothing(tmp_path, fake, capsys):
     assert "demo: would update" in capsys.readouterr().out
     assert (project / "uv.lock").read_text() == "old\n"
     assert not fake.calls
+
+
+def test_old_lock_comes_back_after_a_commit_that_had_to_be_killed(tmp_path, fake, monkeypatch):
+    project = make_project(tmp_path)
+
+    def killed_commit(cmd, cwd, env=None, timeout=300):
+        if cmd[:2] == ["git", "commit"]:
+            (project / ".git" / "index.lock").touch()  # what git leaves behind then
+            return subprocess.CompletedProcess(cmd, 124, "", "timed out after 300s")
+        return fake(cmd, cwd, env, timeout)
+
+    monkeypatch.setattr(cli, "run", killed_commit)
+    with pytest.raises(cli.Failed, match="git commit: timed out"):
+        update(project)
+    assert (project / "uv.lock").read_text() == "old\n"
+
+
+def test_environment_an_earlier_run_left_is_removed(tmp_path, fake):
+    project = make_project(tmp_path)
+    left = project / ".git" / "uv-refresh-env-old"
+    (left / "venv").mkdir(parents=True)
+    (left / "venv" / "python.exe").touch()
+    assert update(project).status == "updated"
+    assert not list((project / ".git").glob("uv-refresh-env-*"))
+
+
+def test_removing_goes_on_after_a_file_in_use(tmp_path, capsys, monkeypatch):
+    folder = tmp_path / "env"
+    folder.mkdir()
+    for name in ("a", "used", "z"):
+        (folder / name).touch()
+    unlink = os.unlink
+
+    def refuse_used(path, **options):
+        if Path(path).name == "used":
+            raise PermissionError(errno.EACCES, "in use", str(path))
+        unlink(path, **options)
+
+    monkeypatch.setattr(os, "unlink", refuse_used)
+    cli._remove_tree(folder)
+    assert [path.name for path in folder.iterdir()] == ["used"]
+    assert "in use" in capsys.readouterr().err

@@ -39,6 +39,7 @@ ROOT_VARIABLE = "UV_REFRESH_ROOT"
 _SEARCH_DEPTH = 2  # root itself, root/*, root/*/*
 _SKIP_DIRS = {"node_modules", "target", "dist", "build", "venv"}
 _GIT_TIMEOUT = 300
+_SCRATCH_PREFIX = "uv-refresh-env-"
 # only looks for it: a pytest that is there but broken has to fail the test run
 _NO_PYTEST = 3
 _FIND_PYTEST = f"import importlib.util as u, sys; sys.exit(0 if u.find_spec('pytest') else {_NO_PYTEST})"
@@ -194,17 +195,24 @@ def _has_tests(project: Path) -> bool:
 
 
 def _remove_tree(path: Path) -> None:
-    def make_writable(function, name, _error):
-        os.chmod(name, stat.S_IWRITE)
-        function(name)
+    """Goes on after an error, so that only what a leftover process still uses stays behind."""
+    errors: list[BaseException] = []
 
-    try:
-        if sys.version_info >= (3, 12):
-            shutil.rmtree(path, onexc=make_writable)
-        else:
-            shutil.rmtree(path, onerror=make_writable)
-    except OSError as error:
-        print(f"  could not remove {path}: {error}", file=sys.stderr)
+    def make_writable(function, name, error):
+        if function in (os.unlink, os.rmdir):
+            try:
+                os.chmod(name, stat.S_IWRITE)
+                return function(name)
+            except OSError as again:
+                error = again
+        errors.append(error[1] if isinstance(error, tuple) else error)
+
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(path, onexc=make_writable)
+    else:
+        shutil.rmtree(path, onerror=make_writable)
+    if errors:
+        print(f"  could not remove {path}: {errors[0]}", file=sys.stderr)
 
 
 def verify(project: Path, timeout: float) -> str:
@@ -212,7 +220,10 @@ def verify(project: Path, timeout: float) -> str:
     options = _sync_options(project)
     # inside .git: invisible to git status, and on the project's own drive
     git_dir = Path(git(project, "rev-parse", "--absolute-git-dir"))
-    scratch = Path(tempfile.mkdtemp(prefix="uv-refresh-env-", dir=git_dir))
+    # an earlier run can't remove its own while a process its tests left behind still uses it
+    for old in git_dir.glob(f"{_SCRATCH_PREFIX}*"):
+        _remove_tree(old)
+    scratch = Path(tempfile.mkdtemp(prefix=_SCRATCH_PREFIX, dir=git_dir))
     env = {"UV_PROJECT_ENVIRONMENT": str(scratch / "venv")}
     try:
         done = run(["uv", "sync", *options], project, env, timeout)
@@ -236,6 +247,15 @@ def verify(project: Path, timeout: float) -> str:
         _remove_tree(scratch)
 
 
+def _put_back(lock: Path, old: bytes) -> None:
+    if run(["git", "checkout", "--quiet", "--", lock.name], lock.parent).returncode:
+        # a git that had to be killed leaves its index.lock, and no checkout works while that is there
+        try:
+            lock.write_bytes(old)
+        except OSError as error:
+            print(f"  could not put {lock} back: {error}", file=sys.stderr)
+
+
 def update(project: Path, *, push: bool, timeout: float) -> Result:
     reason = skip_reason(project)
     if reason:
@@ -243,6 +263,11 @@ def update(project: Path, *, push: bool, timeout: float) -> Result:
     git(project, "pull", "--ff-only", "--quiet")
     # commits that were waiting before this run are not ours to publish
     waiting = int(git(project, "rev-list", "--count", "@{upstream}..HEAD"))
+    lock = project / "uv.lock"
+    try:
+        old = lock.read_bytes()
+    except OSError as error:
+        raise Failed(f"can't read uv.lock: {error}") from error
 
     committed = False
     try:
@@ -265,7 +290,7 @@ def update(project: Path, *, push: bool, timeout: float) -> Result:
         committed = True
     finally:
         if not committed:
-            run(["git", "checkout", "--quiet", "--", "uv.lock"], project)
+            _put_back(lock, old)
 
     status = "updated"
     if not push:
