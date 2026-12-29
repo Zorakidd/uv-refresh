@@ -43,7 +43,8 @@ bounds themselves, use [`uv upgrade`](https://docs.astral.sh/uv/).
 
 ## Installation
 
-Needs `git` and `uv` on PATH, and `gh` for pushing.
+Needs `git` and `uv` on PATH (without them it stops with exit code 2), and `gh`
+for pushing.
 
     uv tool install git+https://github.com/Zorakidd/uv-refresh
 

@@ -138,8 +138,11 @@ def find_projects(root: Path) -> list[Path]:
 
 
 def skip_reason(project: Path) -> str | None:
-    if run(["git", "rev-parse", "--is-inside-work-tree"], project).returncode:
+    done = run(["git", "rev-parse", "--is-inside-work-tree"], project, {"LC_ALL": "C"})
+    if "not a git repository" in done.stderr:
         return "not a git repository"
+    if done.returncode:
+        raise Failed(f"git rev-parse: {tail(done)}")
     if run(["git", "ls-files", "--error-unmatch", "uv.lock"], project).returncode:
         return "uv.lock is not tracked by git"
     if git(project, "status", "--porcelain"):
@@ -318,6 +321,9 @@ def main(argv: list[str] | None = None) -> int:
         if isinstance(stream, io.TextIOWrapper):
             stream.reconfigure(errors="replace", line_buffering=True)
 
+    for tool in ("git", "uv"):
+        if not shutil.which(tool):
+            parser.error(f"{tool} is not on PATH")
     root = Path(args.root or os.environ.get(ROOT_VARIABLE) or ".").resolve()
     if not root.is_dir():
         parser.error(f"not a folder: {root}")

@@ -2,6 +2,7 @@
 
 import errno
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -66,6 +67,7 @@ class Fake:
 def fake(monkeypatch):
     fake = Fake()
     monkeypatch.setattr(cli, "run", fake)
+    monkeypatch.setattr(shutil, "which", lambda name: name)
     return fake
 
 
@@ -315,6 +317,30 @@ def test_main_reports_a_failure_and_goes_on(tmp_path, fake, capsys, monkeypatch)
     assert cli.main([]) == 1
     out = capsys.readouterr().out
     assert "one: failed" in out and "two: failed" in out and "2 failed" in out
+
+
+@pytest.mark.parametrize("missing", ["git", "uv"])
+def test_main_needs_git_and_uv(tmp_path, fake, capsys, monkeypatch, missing):
+    make_project(tmp_path)
+    monkeypatch.setattr(shutil, "which", lambda name: None if name == missing else name)
+    with pytest.raises(SystemExit) as stopped:
+        cli.main([str(tmp_path)])
+    assert stopped.value.code == 2
+    assert f"{missing} is not on PATH" in capsys.readouterr().err
+
+
+def test_repo_git_refuses_is_a_failure(tmp_path, fake, capsys, monkeypatch):
+    make_project(tmp_path)
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)  # may allow every folder
+    monkeypatch.setenv("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1")
+    assert cli.main([str(tmp_path)]) == 1
+    assert "dubious ownership" in capsys.readouterr().out
+
+
+def test_folder_without_git_is_skipped(tmp_path, fake, monkeypatch):
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
+    (tmp_path / "plain").mkdir()
+    assert update(tmp_path / "plain").detail == "not a git repository"
 
 
 def test_dry_run_changes_nothing(tmp_path, fake, capsys):
