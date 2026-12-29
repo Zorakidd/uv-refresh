@@ -37,6 +37,7 @@ class Fake:
     def __init__(self):
         self.new_lock = "new\n"
         self.visibility = "PRIVATE"
+        self.public_url = ""  # this one is public whatever 'visibility' says
         self.failing: str | None = None  # "lock", "sync" or "pytest"
         self.python: list[str] = []  # runs the project's python for real
         self.calls: list[list[str]] = []
@@ -50,7 +51,7 @@ class Fake:
         step = "pytest" if "pytest" in cmd else cmd[1]
         code, out, err = 0, "", ""
         if cmd[0] == "gh":
-            out = self.visibility
+            out = "PUBLIC" if self.public_url in cmd else self.visibility
         elif step == "lock":
             (cwd / "uv.lock").write_text(self.new_lock)
             err = "Updated thing v1 -> v2\n"
@@ -97,6 +98,25 @@ def test_anything_not_private_stays_local(tmp_path, fake, visibility):
     before = remote_head(project)
     assert "not private" in update(project).detail
     assert remote_head(project) == before != head(project)
+
+
+def test_only_the_push_target_counts_as_private(tmp_path, fake):
+    project = make_project(tmp_path)
+    git(project, "remote", "add", "upstream", "https://example.invalid/private.git")
+    fake.public_url = git(project, "remote", "get-url", "origin")
+    before = remote_head(project)
+    assert "not private" in update(project).detail
+    assert remote_head(project) == before
+
+
+def test_every_push_url_has_to_be_private(tmp_path, fake):
+    project = make_project(tmp_path)
+    fake.public_url = "https://example.invalid/public.git"
+    for url in (git(project, "remote", "get-url", "origin"), fake.public_url):
+        git(project, "remote", "set-url", "--add", "--push", "origin", url)
+    before = remote_head(project)
+    assert "not private" in update(project).detail
+    assert remote_head(project) == before
 
 
 def test_older_unpushed_commits_are_not_published(tmp_path, fake):

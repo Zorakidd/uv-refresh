@@ -148,10 +148,25 @@ def skip_reason(project: Path) -> str | None:
     return None
 
 
+def push_urls(project: Path) -> list[str]:
+    """Where a plain 'git push' sends the current branch."""
+    branch = git(project, "symbolic-ref", "HEAD")
+    remote = git(project, "for-each-ref", "--format=%(push:remotename)", branch)
+    return git(project, "remote", "get-url", "--push", "--all", remote).splitlines()
+
+
 def is_private(project: Path) -> bool:
     """Anything but a clear 'PRIVATE' counts as public: a wrong push can't be taken back."""
-    done = run(["gh", "repo", "view", "--json", "visibility", "--jq", ".visibility"], project)
-    return done.returncode == 0 and done.stdout.strip() == "PRIVATE"
+    try:
+        urls = push_urls(project)
+    except Failed:
+        return False
+    # without a URL gh picks a remote itself, and not always the one git pushes to
+    for url in urls:
+        done = run(["gh", "repo", "view", url, "--json", "visibility", "--jq", ".visibility"], project)
+        if done.returncode or done.stdout.strip() != "PRIVATE":
+            return False
+    return bool(urls)
 
 
 def _sync_options(project: Path) -> list[str]:
