@@ -39,6 +39,9 @@ ROOT_VARIABLE = "UV_REFRESH_ROOT"
 _SEARCH_DEPTH = 2  # root itself, root/*, root/*/*
 _SKIP_DIRS = {"node_modules", "target", "dist", "build", "venv"}
 _GIT_TIMEOUT = 300
+# only looks for it: a pytest that is there but broken has to fail the test run
+_NO_PYTEST = 3
+_FIND_PYTEST = f"import importlib.util as u, sys; sys.exit(0 if u.find_spec('pytest') else {_NO_PYTEST})"
 
 
 class Failed(Exception):
@@ -199,8 +202,11 @@ def verify(project: Path, timeout: float) -> str:
         if not _has_tests(project):
             return "installs, no tests"
         python = ["uv", "run", "--no-sync", "python"]
-        if run([*python, "-c", "import pytest"], project, env, timeout).returncode:
+        done = run([*python, "-c", _FIND_PYTEST], project, env, timeout)
+        if done.returncode == _NO_PYTEST:
             return "installs, tests not run (pytest is not a dependency)"
+        if done.returncode:
+            raise Failed(f"can't look for pytest:\n{tail(done)}")
         done = run([*python, "-m", "pytest", "-q", "-p", "no:cacheprovider"], project, env, timeout)
         if done.returncode == 5:  # pytest: no tests collected
             return "installs, no tests"

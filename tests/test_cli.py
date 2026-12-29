@@ -38,12 +38,15 @@ class Fake:
         self.new_lock = "new\n"
         self.visibility = "PRIVATE"
         self.failing: str | None = None  # "lock", "sync" or "pytest"
+        self.python: list[str] = []  # runs the project's python for real
         self.calls: list[list[str]] = []
 
     def __call__(self, cmd, cwd, env=None, timeout=300):
         if cmd[0] == "git":
             return REAL_RUN(cmd, cwd, env, timeout)
         self.calls.append(cmd)
+        if self.python and cmd[:4] == ["uv", "run", "--no-sync", "python"]:
+            return REAL_RUN([*self.python, *cmd[4:]], cwd, env, timeout)
         step = "pytest" if "pytest" in cmd else cmd[1]
         code, out, err = 0, "", ""
         if cmd[0] == "gh":
@@ -134,6 +137,37 @@ def test_failure_restores_the_lock(tmp_path, fake, step):
         assert result.changes == ["Updated thing v1 -> v2"]
     assert head(project) == before
     assert (project / "uv.lock").read_text() == "old\n"
+
+
+def test_broken_pytest_is_a_failure(tmp_path, fake):
+    project = make_project(tmp_path)
+    (project / "tests").mkdir()
+    (project / "pytest.py").write_text("raise ImportError('pluggy is too new')\n")
+    git(project, "add", ".")
+    git(project, "commit", "--quiet", "-m", "stand-in for a broken pytest")
+    git(project, "push", "--quiet")
+    fake.python = [sys.executable, "-B"]
+    before = head(project)
+    result = update(project)
+    assert result.status == "failed" and "pluggy is too new" in result.detail
+    assert head(project) == before
+    assert (project / "uv.lock").read_text() == "old\n"
+
+
+def test_missing_pytest_is_no_failure(tmp_path, fake):
+    project = make_project(tmp_path)
+    (project / "tests").mkdir()
+    fake.python = [sys.executable, "-S"]  # no site-packages
+    result = update(project)
+    assert result.status == "updated" and "pytest is not a dependency" in result.detail
+
+
+def test_failed_pytest_lookup_is_a_failure(tmp_path, fake):
+    project = make_project(tmp_path)
+    (project / "tests").mkdir()
+    fake.python = [sys.executable, "--no-such-option"]
+    result = update(project)
+    assert result.status == "failed" and "can't look for pytest" in result.detail
 
 
 def test_interrupt_restores_the_lock(tmp_path, fake, monkeypatch):
