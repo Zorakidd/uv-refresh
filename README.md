@@ -45,7 +45,8 @@ bounds themselves, use [`uv upgrade`](https://docs.astral.sh/uv/).
 ## Installation
 
 Needs `git` and `uv` on PATH (without them it stops with exit code 2), and `gh`
-for pushing.
+for pushing. On Linux and macOS, dependencies fetched over SSH with a key that
+has a passphrase need an ssh-agent: the uv steps have no terminal to ask at.
 
     uv tool install git+https://github.com/Zorakidd/uv-refresh
 
